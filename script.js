@@ -252,7 +252,11 @@
     elapsedSeconds: 0,
 
     // Theme & Audio
-    theme: 'dark'
+    theme: 'dark',
+
+    // Account & Backend Integration State
+    currentUser: null,
+    backendConfigured: false
   };
 
   /* ============================================================================
@@ -268,6 +272,67 @@
     soundOffIcon: document.getElementById('soundOffIcon'),
     heroStartBtn: document.getElementById('heroStartBtn'),
     navLinks: document.querySelectorAll('.nav-link'),
+    mobileNavLinks: document.querySelectorAll('.mobile-nav-pill'),
+
+    // Account Header Controls
+    authLoggedOutGroup: document.getElementById('authLoggedOutGroup'),
+    authLoggedInGroup: document.getElementById('authLoggedInGroup'),
+    openLoginBtn: document.getElementById('openLoginBtn'),
+    openSignupBtn: document.getElementById('openSignupBtn'),
+    logoutBtn: document.getElementById('logoutBtn'),
+    userAvatarInitial: document.getElementById('userAvatarInitial'),
+    headerUsername: document.getElementById('headerUsername'),
+
+    // Auth Modal
+    authModal: document.getElementById('authModal'),
+    authModalBackdrop: document.getElementById('authModalBackdrop'),
+    closeAuthModalBtn: document.getElementById('closeAuthModalBtn'),
+    authBackendStatus: document.getElementById('authBackendStatus'),
+    authModalTitle: document.getElementById('authModalTitle'),
+    authModalSubtitle: document.getElementById('authModalSubtitle'),
+    tabLoginBtn: document.getElementById('tabLoginBtn'),
+    tabSignupBtn: document.getElementById('tabSignupBtn'),
+    authFeedbackBanner: document.getElementById('authFeedbackBanner'),
+    loginForm: document.getElementById('loginForm'),
+    signupForm: document.getElementById('signupForm'),
+    loginEmail: document.getElementById('loginEmail'),
+    loginPassword: document.getElementById('loginPassword'),
+    loginEmailError: document.getElementById('loginEmailError'),
+    loginPasswordError: document.getElementById('loginPasswordError'),
+    loginSubmitBtn: document.getElementById('loginSubmitBtn'),
+    signupUsername: document.getElementById('signupUsername'),
+    signupEmail: document.getElementById('signupEmail'),
+    signupPassword: document.getElementById('signupPassword'),
+    signupUsernameError: document.getElementById('signupUsernameError'),
+    signupEmailError: document.getElementById('signupEmailError'),
+    signupPasswordError: document.getElementById('signupPasswordError'),
+    signupSubmitBtn: document.getElementById('signupSubmitBtn'),
+    passwordToggleBtns: document.querySelectorAll('.password-toggle-btn'),
+
+    // My History Dashboard
+    historyStatusBadge: document.getElementById('historyStatusBadge'),
+    refreshHistoryBtn: document.getElementById('refreshHistoryBtn'),
+    historyBestWpm: document.getElementById('historyBestWpm'),
+    historyAvgWpm: document.getElementById('historyAvgWpm'),
+    historyTotalTests: document.getElementById('historyTotalTests'),
+    historyAvgAcc: document.getElementById('historyAvgAcc'),
+    historyUserSubtitle: document.getElementById('historyUserSubtitle'),
+    historyEmptyState: document.getElementById('historyEmptyState'),
+    historyEmptyTitle: document.getElementById('historyEmptyTitle'),
+    historyEmptyDesc: document.getElementById('historyEmptyDesc'),
+    historyLoginCta: document.getElementById('historyLoginCta'),
+    historySignupCta: document.getElementById('historySignupCta'),
+    historyTableWrap: document.getElementById('historyTableWrap'),
+    historyTableBody: document.getElementById('historyTableBody'),
+
+    // Public Leaderboard
+    leaderboardStatusBadge: document.getElementById('leaderboardStatusBadge'),
+    refreshLeaderboardBtn: document.getElementById('refreshLeaderboardBtn'),
+    leaderboardEmptyState: document.getElementById('leaderboardEmptyState'),
+    leaderboardEmptyTitle: document.getElementById('leaderboardEmptyTitle'),
+    leaderboardEmptyDesc: document.getElementById('leaderboardEmptyDesc'),
+    leaderboardTableWrap: document.getElementById('leaderboardTableWrap'),
+    leaderboardTableBody: document.getElementById('leaderboardTableBody'),
 
     // Test Controls
     difficultyButtons: document.querySelectorAll('#difficultyControl .segment-btn'),
@@ -316,6 +381,8 @@
     modalTryAgainBtn: document.getElementById('modalTryAgainBtn'),
     modalNewPassageBtn: document.getElementById('modalNewPassageBtn'),
     modalReturnHomeBtn: document.getElementById('modalReturnHomeBtn'),
+    resultsSyncNotice: document.getElementById('resultsSyncNotice'),
+    resultsSyncText: document.getElementById('resultsSyncText'),
     confettiCanvas: document.getElementById('confettiCanvas')
   };
 
@@ -495,6 +562,7 @@
 
   function resetTest(keepPassage = false) {
     stopTestTimer();
+    lastKeydownHandled = null;
     state.status = 'idle';
     state.timeLeft = state.duration;
     state.elapsedSeconds = 0;
@@ -552,7 +620,40 @@
     }
   }
 
+  function isTypingInputBlocked(event) {
+    const authOpen = DOM.authModal && !DOM.authModal.classList.contains('hidden');
+    if (authOpen) return true;
+
+    const target = event && event.target;
+    if (!target || target === DOM.hiddenInput) return false;
+
+    const tag = target.tagName;
+    return (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      Boolean(target.isContentEditable)
+    );
+  }
+
   function handlePhysicalKeyDown(event) {
+    // Allow Escape to close Auth modal or Results modal cleanly
+    if (event.key === 'Escape') {
+      if (DOM.authModal && !DOM.authModal.classList.contains('hidden')) {
+        closeAuthModal();
+        return;
+      }
+      if (!DOM.resultsModal.classList.contains('hidden')) {
+        closeResultsModal();
+        return;
+      }
+    }
+
+    // Never intercept keystrokes inside auth/form inputs or when auth modal is open
+    if (isTypingInputBlocked(event)) {
+      return;
+    }
+
     initAudioContext();
 
     const code = event.code;
@@ -570,14 +671,6 @@
       return;
     }
 
-    // Escape closes results modal
-    if (event.key === 'Escape') {
-      if (!DOM.resultsModal.classList.contains('hidden')) {
-        closeResultsModal();
-        return;
-      }
-    }
-
     // Shortcut: Alt + N for New Passage
     if (event.altKey && (event.key === 'n' || event.key === 'N')) {
       event.preventDefault();
@@ -593,6 +686,8 @@
     // Handle Backspace
     if (event.key === 'Backspace') {
       event.preventDefault();
+      markKeydownHandled('backspace', '');
+      if (DOM.hiddenInput) DOM.hiddenInput.value = '';
       handleBackspace();
       playKeyClickSound('normal');
       return;
@@ -601,11 +696,17 @@
     // Handle single typed printable character
     if (event.key && event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
+      markKeydownHandled('char', event.key);
+      if (DOM.hiddenInput) DOM.hiddenInput.value = '';
       handleTypedCharacter(event.key, code);
     }
   }
 
   function handlePhysicalKeyUp(event) {
+    if (isTypingInputBlocked(event)) {
+      return;
+    }
+
     const code = event.code;
     if (keyElementMap.has(code)) {
       const keys = keyElementMap.get(code);
@@ -764,20 +865,56 @@
   }
 
   /* ============================================================================
-     11. Mobile / Touch Keyboard Support
+     11. Mobile / Touch Keyboard Support (Deduplicated against Keydown)
      ============================================================================ */
+  let lastKeydownHandled = null;
+
+  function markKeydownHandled(type, char) {
+    lastKeydownHandled = {
+      type,
+      char,
+      time: performance.now()
+    };
+  }
+
+  function isDuplicateFromKeydown(type, char) {
+    if (!lastKeydownHandled) return false;
+    const elapsed = performance.now() - lastKeydownHandled.time;
+    if (elapsed > 250) {
+      lastKeydownHandled = null;
+      return false;
+    }
+    if (lastKeydownHandled.type === type && (type === 'backspace' || lastKeydownHandled.char === char)) {
+      lastKeydownHandled = null;
+      return true;
+    }
+    return false;
+  }
+
   DOM.hiddenInput.addEventListener('input', (event) => {
-    // When typing on mobile software keyboard
-    if (event.inputType === 'deleteContentBackward') {
-      handleBackspace();
-      playKeyClickSound('normal');
+    if (isTypingInputBlocked(event) || state.status === 'finished') {
       DOM.hiddenInput.value = '';
       return;
     }
 
+    // When typing on mobile software keyboard
+    if (event.inputType === 'deleteContentBackward') {
+      DOM.hiddenInput.value = '';
+      if (isDuplicateFromKeydown('backspace', '')) {
+        return;
+      }
+      handleBackspace();
+      playKeyClickSound('normal');
+      return;
+    }
+
     const val = DOM.hiddenInput.value;
+    DOM.hiddenInput.value = '';
     if (val.length > 0) {
       const char = val[val.length - 1];
+      if (isDuplicateFromKeydown('char', char)) {
+        return;
+      }
       const code = CHAR_TO_KEY_MAP[char];
 
       // Flash virtual keyboard key visually for mobile typing
@@ -790,7 +927,6 @@
       }
 
       handleTypedCharacter(char, code);
-      DOM.hiddenInput.value = '';
     }
   });
 
@@ -875,6 +1011,19 @@
     if (!prefersReducedMotion && finalWPM >= 40 && finalAcc >= 85) {
       triggerConfetti();
     }
+
+    // Attempt Supabase score persistence if configured & authenticated
+    syncCompletedTest({
+      wpm: finalWPM,
+      accuracy: finalAcc,
+      correctChars: state.correctChars,
+      wrongChars: state.wrongChars,
+      totalChars: totalTyped,
+      duration: durationUsed,
+      difficulty: state.difficulty,
+      passageTitle: state.currentPassageObj ? state.currentPassageObj.title : 'Standard Passage',
+      createdAt: new Date().toISOString()
+    });
   }
 
   const TIER_SVG_ICONS = {
@@ -1128,10 +1277,10 @@
     setSoundEnabled(!isSoundEnabled);
   });
 
-  // Nav link active highlighting
+  // Nav link active highlighting (desktop & mobile strip)
   window.addEventListener('scroll', () => {
-    const scrollPos = window.scrollY + 120;
-    const sections = ['hero', 'test-section', 'about-section'];
+    const scrollPos = window.scrollY + 140;
+    const sections = ['hero', 'test-section', 'history-section', 'leaderboard-section', 'about-section'];
 
     sections.forEach(secId => {
       const sec = document.getElementById(secId);
@@ -1142,24 +1291,549 @@
 
       if (scrollPos >= top && scrollPos < top + height) {
         DOM.navLinks.forEach(link => {
-          if (link.getAttribute('href') === `#${secId}`) {
-            link.classList.add('active');
-          } else {
-            link.classList.remove('active');
-          }
+          link.classList.toggle('active', link.getAttribute('href') === `#${secId}`);
+        });
+        DOM.mobileNavLinks.forEach(link => {
+          link.classList.toggle('active', link.getAttribute('href') === `#${secId}`);
         });
       }
     });
   }, { passive: true });
 
   /* ============================================================================
-     15. Hardware Keyboard Event Registration
+     15. Account System, My History & Public Leaderboard (Supabase Ready)
+     ============================================================================ */
+  const Backend = window.AaravBackend;
+
+  function setStatusPill(pillEl, variant, text) {
+    if (!pillEl) return;
+    pillEl.classList.remove('status-pill-muted', 'status-pill-live', 'status-pill-cyan');
+    pillEl.classList.add(variant);
+    const labelSpan = pillEl.querySelector('span:last-child');
+    if (labelSpan) {
+      labelSpan.textContent = text;
+    }
+  }
+
+  function clearAuthFeedback() {
+    if (!DOM.authFeedbackBanner) return;
+    DOM.authFeedbackBanner.textContent = '';
+    DOM.authFeedbackBanner.className = 'auth-feedback hidden';
+  }
+
+  function showAuthFeedback(message, type = 'info') {
+    if (!DOM.authFeedbackBanner) return;
+    DOM.authFeedbackBanner.textContent = message;
+    DOM.authFeedbackBanner.className = `auth-feedback feedback-${type}`;
+  }
+
+  function clearFieldErrors() {
+    const pairs = [
+      [DOM.loginEmail, DOM.loginEmailError],
+      [DOM.loginPassword, DOM.loginPasswordError],
+      [DOM.signupUsername, DOM.signupUsernameError],
+      [DOM.signupEmail, DOM.signupEmailError],
+      [DOM.signupPassword, DOM.signupPasswordError]
+    ];
+    pairs.forEach(([inputEl, errEl]) => {
+      if (inputEl) inputEl.classList.remove('input-invalid');
+      if (errEl) errEl.textContent = '';
+    });
+  }
+
+  function setFieldError(inputEl, errEl, message) {
+    if (inputEl) inputEl.classList.add('input-invalid');
+    if (errEl) errEl.textContent = message;
+  }
+
+  function switchAuthTab(mode) {
+    const isSignup = mode === 'signup';
+    clearAuthFeedback();
+    clearFieldErrors();
+
+    DOM.tabLoginBtn.classList.toggle('active', !isSignup);
+    DOM.tabLoginBtn.setAttribute('aria-selected', String(!isSignup));
+    DOM.tabSignupBtn.classList.toggle('active', isSignup);
+    DOM.tabSignupBtn.setAttribute('aria-selected', String(isSignup));
+
+    DOM.loginForm.classList.toggle('hidden', isSignup);
+    DOM.signupForm.classList.toggle('hidden', !isSignup);
+
+    DOM.authModalTitle.textContent = isSignup ? 'Create Your Account' : 'Welcome Back';
+    DOM.authModalSubtitle.textContent = isSignup
+      ? 'Register with a username, email, and password to track your WPM history.'
+      : 'Log in to sync your typing telemetry, history, and leaderboard rank.';
+
+    const focusTarget = isSignup ? DOM.signupUsername : DOM.loginEmail;
+    setTimeout(() => {
+      if (focusTarget) focusTarget.focus();
+    }, 40);
+  }
+
+  function openAuthModal(mode = 'login') {
+    if (!DOM.authModal) return;
+    if (DOM.hiddenInput) {
+      DOM.hiddenInput.blur();
+    }
+    DOM.authModal.classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    updateBackendStatusUI();
+    switchAuthTab(mode);
+  }
+
+  function closeAuthModal() {
+    if (!DOM.authModal) return;
+    DOM.authModal.classList.add('hidden');
+    if (DOM.resultsModal.classList.contains('hidden')) {
+      document.body.classList.remove('modal-open');
+    }
+    // Always scrub password fields on close
+    if (DOM.loginPassword) DOM.loginPassword.value = '';
+    if (DOM.signupPassword) DOM.signupPassword.value = '';
+    clearAuthFeedback();
+    clearFieldErrors();
+  }
+
+  function updateBackendStatusUI() {
+    const configured = Boolean(Backend && Backend.isConfigured());
+    state.backendConfigured = configured;
+
+    if (configured) {
+      setStatusPill(DOM.authBackendStatus, 'status-pill-live', 'Secured via Supabase Auth');
+    } else {
+      setStatusPill(DOM.authBackendStatus, 'status-pill-muted', 'Supabase Auth Ready • Backend Pending');
+    }
+  }
+
+  function updateAuthHeaderUI(user) {
+    state.currentUser = user || null;
+    const isSignedIn = Boolean(user && user.username);
+
+    if (DOM.authLoggedOutGroup) {
+      DOM.authLoggedOutGroup.classList.toggle('hidden', isSignedIn);
+    }
+    if (DOM.authLoggedInGroup) {
+      DOM.authLoggedInGroup.classList.toggle('hidden', !isSignedIn);
+    }
+
+    if (isSignedIn) {
+      const displayName = user.username;
+      if (DOM.headerUsername) DOM.headerUsername.textContent = displayName;
+      if (DOM.userAvatarInitial) DOM.userAvatarInitial.textContent = displayName.charAt(0).toUpperCase();
+    }
+  }
+
+  function formatTestDate(isoString) {
+    if (!isoString) return '—';
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function renderHistoryDashboard(result) {
+    const summary = (result && result.summary) || {
+      bestWpm: null,
+      averageWpm: null,
+      totalTests: 0,
+      averageAccuracy: null
+    };
+    const tests = (result && Array.isArray(result.tests)) ? result.tests : [];
+
+    DOM.historyBestWpm.textContent = summary.bestWpm !== null ? summary.bestWpm : '—';
+    DOM.historyAvgWpm.textContent = summary.averageWpm !== null ? summary.averageWpm : '—';
+    DOM.historyTotalTests.textContent = summary.totalTests != null ? summary.totalTests : 0;
+    DOM.historyAvgAcc.textContent = summary.averageAccuracy !== null ? summary.averageAccuracy : '—';
+
+    if (!result || !result.configured) {
+      setStatusPill(DOM.historyStatusBadge, 'status-pill-muted', 'Backend Pending');
+      DOM.historyUserSubtitle.textContent = 'Connect Supabase and sign in to store your personal benchmarks';
+      DOM.historyEmptyTitle.textContent = 'History Sync Ready for Supabase';
+      DOM.historyEmptyDesc.textContent = 'No backend database is connected yet. Once Supabase is configured and you log in, your past tests, best WPM, and average WPM will appear here automatically.';
+      DOM.historyEmptyState.classList.remove('hidden');
+      DOM.historyTableWrap.classList.add('hidden');
+      return;
+    }
+
+    if (!result.authenticated) {
+      setStatusPill(DOM.historyStatusBadge, 'status-pill-muted', 'Signed Out');
+      DOM.historyUserSubtitle.textContent = 'Log in or create an account to track your personal typing history';
+      DOM.historyEmptyTitle.textContent = 'Sign In to View Your History';
+      DOM.historyEmptyDesc.textContent = 'Log in or sign up to record your runs, monitor your average WPM, and unlock personal progress tracking.';
+      DOM.historyEmptyState.classList.remove('hidden');
+      DOM.historyTableWrap.classList.add('hidden');
+      return;
+    }
+
+    const activeName = state.currentUser ? state.currentUser.username : 'Typist';
+    setStatusPill(DOM.historyStatusBadge, 'status-pill-live', `Synced • ${activeName}`);
+    DOM.historyUserSubtitle.textContent = `Showing personal benchmark telemetry for ${activeName}`;
+
+    if (tests.length === 0) {
+      DOM.historyEmptyTitle.textContent = 'No Completed Tests Yet';
+      DOM.historyEmptyDesc.textContent = 'Complete a typing test above while signed in and your score will be recorded here.';
+      DOM.historyEmptyState.classList.remove('hidden');
+      DOM.historyTableWrap.classList.add('hidden');
+      return;
+    }
+
+    DOM.historyEmptyState.classList.add('hidden');
+    DOM.historyTableWrap.classList.remove('hidden');
+
+    const tbody = DOM.historyTableBody;
+    tbody.innerHTML = '';
+    const frag = document.createDocumentFragment();
+
+    tests.forEach((row) => {
+      const tr = document.createElement('tr');
+
+      const dateTd = document.createElement('td');
+      dateTd.textContent = formatTestDate(row.created_at);
+
+      const wpmTd = document.createElement('td');
+      wpmTd.className = 'wpm-cell';
+      wpmTd.textContent = `${Number(row.wpm) || 0} WPM`;
+
+      const accTd = document.createElement('td');
+      accTd.className = 'acc-cell';
+      accTd.textContent = `${Number(row.accuracy) || 0}%`;
+
+      const diffTd = document.createElement('td');
+      const chip = document.createElement('span');
+      chip.className = 'difficulty-chip';
+      chip.textContent = String(row.difficulty || 'easy');
+      diffTd.appendChild(chip);
+
+      const durTd = document.createElement('td');
+      durTd.textContent = `${Number(row.duration) || 30}s`;
+
+      const titleTd = document.createElement('td');
+      titleTd.textContent = String(row.passage_title || 'Standard Passage');
+
+      const actionTd = document.createElement('td');
+      actionTd.className = 'col-actions';
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-delete-row';
+      delBtn.setAttribute('aria-label', `Delete test from ${formatTestDate(row.created_at)}`);
+      delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg><span>Delete</span>';
+      delBtn.addEventListener('click', () => handleDeleteHistoryTest(row.id, delBtn));
+      actionTd.appendChild(delBtn);
+
+      tr.append(dateTd, wpmTd, accTd, diffTd, durTd, titleTd, actionTd);
+      frag.appendChild(tr);
+    });
+
+    tbody.appendChild(frag);
+  }
+
+  async function handleDeleteHistoryTest(testId, buttonEl) {
+    if (!Backend) return;
+    if (buttonEl) {
+      buttonEl.disabled = true;
+      const label = buttonEl.querySelector('span');
+      if (label) label.textContent = 'Deleting...';
+    }
+
+    const res = await Backend.deleteTestResult(testId);
+    if (!res.deleted) {
+      if (buttonEl) {
+        buttonEl.disabled = false;
+        const label = buttonEl.querySelector('span');
+        if (label) label.textContent = 'Delete';
+      }
+      if (DOM.historyUserSubtitle && res.error && res.error.message) {
+        DOM.historyUserSubtitle.textContent = res.error.message;
+      }
+      return;
+    }
+
+    await refreshAccountViews();
+  }
+
+  function renderLeaderboard(result) {
+    const configured = Boolean(result && result.configured);
+    const entries = (result && Array.isArray(result.entries)) ? result.entries.slice(0, 10) : [];
+
+    if (!configured) {
+      setStatusPill(DOM.leaderboardStatusBadge, 'status-pill-muted', 'Backend Pending');
+      DOM.leaderboardEmptyTitle.textContent = 'Leaderboard Ready for Supabase';
+      DOM.leaderboardEmptyDesc.textContent = 'No external database is connected yet. Once Supabase is configured, the top 10 players by best WPM will appear here using public usernames only.';
+      DOM.leaderboardEmptyState.classList.remove('hidden');
+      DOM.leaderboardTableWrap.classList.add('hidden');
+      return;
+    }
+
+    setStatusPill(DOM.leaderboardStatusBadge, 'status-pill-cyan', 'Live Top 10');
+
+    if (entries.length === 0) {
+      DOM.leaderboardEmptyTitle.textContent = 'No Leaderboard Scores Yet';
+      DOM.leaderboardEmptyDesc.textContent = 'Be the first verified player to finish a benchmark and claim the #1 spot!';
+      DOM.leaderboardEmptyState.classList.remove('hidden');
+      DOM.leaderboardTableWrap.classList.add('hidden');
+      return;
+    }
+
+    DOM.leaderboardEmptyState.classList.add('hidden');
+    DOM.leaderboardTableWrap.classList.remove('hidden');
+
+    const tbody = DOM.leaderboardTableBody;
+    tbody.innerHTML = '';
+    const frag = document.createDocumentFragment();
+
+    entries.forEach((entry, idx) => {
+      const rank = idx + 1;
+      const username = String(entry.username || 'Anonymous');
+      const tr = document.createElement('tr');
+
+      const rankTd = document.createElement('td');
+      const rankBadge = document.createElement('span');
+      rankBadge.className = rank <= 3 ? `rank-badge rank-${rank}` : 'rank-badge';
+      rankBadge.textContent = `#${rank}`;
+      rankTd.appendChild(rankBadge);
+
+      const userTd = document.createElement('td');
+      const playerWrap = document.createElement('div');
+      playerWrap.className = 'player-cell';
+      const avatar = document.createElement('span');
+      avatar.className = 'player-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = username.charAt(0).toUpperCase();
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = username;
+      playerWrap.append(avatar, nameSpan);
+      userTd.appendChild(playerWrap);
+
+      const wpmTd = document.createElement('td');
+      wpmTd.className = 'wpm-cell';
+      wpmTd.textContent = `${Number(entry.bestWpm) || 0} WPM`;
+
+      const accTd = document.createElement('td');
+      accTd.className = 'acc-cell';
+      accTd.textContent = entry.avgAccuracy != null ? `${entry.avgAccuracy}%` : '—';
+
+      const testsTd = document.createElement('td');
+      testsTd.textContent = entry.totalTests != null ? String(entry.totalTests) : '—';
+
+      tr.append(rankTd, userTd, wpmTd, accTd, testsTd);
+      frag.appendChild(tr);
+    });
+
+    tbody.appendChild(frag);
+  }
+
+  async function refreshAccountViews() {
+    if (!Backend) return;
+    updateBackendStatusUI();
+    const [sessionRes, historyRes, leaderboardRes] = await Promise.all([
+      Backend.getSession(),
+      Backend.fetchUserHistory(),
+      Backend.fetchLeaderboard(10)
+    ]);
+    updateAuthHeaderUI(sessionRes.user);
+    renderHistoryDashboard(historyRes);
+    renderLeaderboard(leaderboardRes);
+  }
+
+  async function syncCompletedTest(payload) {
+    if (!DOM.resultsSyncText) return;
+    if (!Backend || !Backend.isConfigured()) {
+      DOM.resultsSyncText.textContent = 'Supabase is not connected yet — score shown locally for this session only.';
+      return;
+    }
+
+    if (!state.currentUser) {
+      DOM.resultsSyncText.textContent = 'Sign in to save future test runs to My History and the Top 10 Leaderboard.';
+      return;
+    }
+
+    DOM.resultsSyncText.textContent = 'Saving run to your Supabase history...';
+    const saveRes = await Backend.saveTestResult(payload);
+
+    if (saveRes.saved) {
+      DOM.resultsSyncText.textContent = 'Saved to My History & evaluated for the Top 10 Leaderboard.';
+      refreshAccountViews();
+    } else {
+      DOM.resultsSyncText.textContent = 'Could not save score to backend right now.';
+    }
+  }
+
+  function validateEmailFormat(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  }
+
+  function validateUsernameFormat(username) {
+    return /^[A-Za-z0-9_.-]{3,24}$/.test(username);
+  }
+
+  function registerAccountEventListeners() {
+    if (DOM.openLoginBtn) {
+      DOM.openLoginBtn.addEventListener('click', () => openAuthModal('login'));
+    }
+    if (DOM.openSignupBtn) {
+      DOM.openSignupBtn.addEventListener('click', () => openAuthModal('signup'));
+    }
+    if (DOM.historyLoginCta) {
+      DOM.historyLoginCta.addEventListener('click', () => openAuthModal('login'));
+    }
+    if (DOM.historySignupCta) {
+      DOM.historySignupCta.addEventListener('click', () => openAuthModal('signup'));
+    }
+    if (DOM.closeAuthModalBtn) {
+      DOM.closeAuthModalBtn.addEventListener('click', closeAuthModal);
+    }
+    if (DOM.authModalBackdrop) {
+      DOM.authModalBackdrop.addEventListener('click', closeAuthModal);
+    }
+    if (DOM.tabLoginBtn) {
+      DOM.tabLoginBtn.addEventListener('click', () => switchAuthTab('login'));
+    }
+    if (DOM.tabSignupBtn) {
+      DOM.tabSignupBtn.addEventListener('click', () => switchAuthTab('signup'));
+    }
+
+    if (DOM.passwordToggleBtns) {
+      DOM.passwordToggleBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-target');
+          const input = targetId ? document.getElementById(targetId) : null;
+          if (!input) return;
+          const show = input.type === 'password';
+          input.type = show ? 'text' : 'password';
+          btn.setAttribute('aria-pressed', String(show));
+          btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        });
+      });
+    }
+
+    if (DOM.loginForm) {
+      DOM.loginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAuthFeedback();
+        clearFieldErrors();
+
+        const email = DOM.loginEmail.value.trim();
+        const password = DOM.loginPassword.value;
+        let hasError = false;
+
+        if (!validateEmailFormat(email)) {
+          setFieldError(DOM.loginEmail, DOM.loginEmailError, 'Please enter a valid email address.');
+          hasError = true;
+        }
+        if (!password || password.length < 6) {
+          setFieldError(DOM.loginPassword, DOM.loginPasswordError, 'Password must be at least 6 characters.');
+          hasError = true;
+        }
+        if (hasError) return;
+
+        DOM.loginSubmitBtn.disabled = true;
+        const res = await Backend.signIn({ email, password });
+        DOM.loginPassword.value = '';
+        DOM.loginSubmitBtn.disabled = false;
+
+        if (!res.configured) {
+          showAuthFeedback(res.error.message, 'info');
+          return;
+        }
+
+        if (res.error) {
+          showAuthFeedback(res.error.message || 'Unable to log in. Check your credentials.', 'error');
+          return;
+        }
+
+        showAuthFeedback('Logged in successfully.', 'success');
+        await refreshAccountViews();
+        setTimeout(closeAuthModal, 500);
+      });
+    }
+
+    if (DOM.signupForm) {
+      DOM.signupForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAuthFeedback();
+        clearFieldErrors();
+
+        const username = DOM.signupUsername.value.trim();
+        const email = DOM.signupEmail.value.trim();
+        const password = DOM.signupPassword.value;
+        let hasError = false;
+
+        if (!validateUsernameFormat(username)) {
+          setFieldError(
+            DOM.signupUsername,
+            DOM.signupUsernameError,
+            'Use 3–24 characters: letters, numbers, underscores, dots, or hyphens.'
+          );
+          hasError = true;
+        }
+        if (!validateEmailFormat(email)) {
+          setFieldError(DOM.signupEmail, DOM.signupEmailError, 'Please enter a valid email address.');
+          hasError = true;
+        }
+        if (!password || password.length < 6) {
+          setFieldError(DOM.signupPassword, DOM.signupPasswordError, 'Password must be at least 6 characters.');
+          hasError = true;
+        }
+        if (hasError) return;
+
+        DOM.signupSubmitBtn.disabled = true;
+        const res = await Backend.signUp({ username, email, password });
+        DOM.signupPassword.value = '';
+        DOM.signupSubmitBtn.disabled = false;
+
+        if (!res.configured) {
+          showAuthFeedback(res.error.message, 'info');
+          return;
+        }
+
+        if (res.error) {
+          showAuthFeedback(res.error.message || 'Could not create account.', 'error');
+          return;
+        }
+
+        if (res.needsEmailVerification) {
+          showAuthFeedback('Account created! Check your email inbox to confirm your address before logging in.', 'success');
+          return;
+        }
+
+        showAuthFeedback('Account created and signed in!', 'success');
+        await refreshAccountViews();
+        setTimeout(closeAuthModal, 600);
+      });
+    }
+
+    if (DOM.logoutBtn) {
+      DOM.logoutBtn.addEventListener('click', async () => {
+        if (!Backend) return;
+        await Backend.signOut();
+        updateAuthHeaderUI(null);
+        await refreshAccountViews();
+      });
+    }
+
+    if (DOM.refreshHistoryBtn) {
+      DOM.refreshHistoryBtn.addEventListener('click', refreshAccountViews);
+    }
+
+    if (DOM.refreshLeaderboardBtn) {
+      DOM.refreshLeaderboardBtn.addEventListener('click', refreshAccountViews);
+    }
+
+    if (Backend) {
+      Backend.onAuthStateChange((user) => {
+        updateAuthHeaderUI(user);
+        refreshAccountViews();
+      });
+    }
+  }
+
+  /* ============================================================================
+     16. Hardware Keyboard Event Registration
      ============================================================================ */
   window.addEventListener('keydown', handlePhysicalKeyDown);
   window.addEventListener('keyup', handlePhysicalKeyUp);
 
   /* ============================================================================
-     16. Initialization
+     17. Initialization
      ============================================================================ */
   function initializeApp() {
     // Restore theme from localStorage if saved
@@ -1172,6 +1846,10 @@
 
     // Initial passage loading
     loadPassage('easy', false);
+
+    // Wire Account, My History & Leaderboard UI
+    registerAccountEventListeners();
+    refreshAccountViews();
 
     // Auto-focus input on launch
     setTimeout(() => {
