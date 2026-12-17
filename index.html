@@ -257,6 +257,59 @@
             </div>
           </div>
 
+          <!-- AI Passage Generator Toolbar -->
+          <div class="ai-passage-panel" id="aiPassagePanel">
+            <form id="aiPassageForm" class="ai-passage-bar" novalidate>
+              <div class="ai-bar-badge">
+                <svg class="action-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+                </svg>
+                <span>AI Passage</span>
+              </div>
+
+              <div class="ai-input-wrap">
+                <label for="aiTopicInput" class="sr-only">Enter a topic for AI passage generation</label>
+                <input
+                  type="text"
+                  id="aiTopicInput"
+                  class="ai-topic-input"
+                  placeholder="Enter any topic (e.g. Avengers, Space, Technology, Cricket)..."
+                  maxlength="80"
+                  autocomplete="off"
+                />
+              </div>
+
+              <button type="submit" id="aiGenerateBtn" class="btn btn-primary btn-sm ai-generate-btn">
+                <span class="ai-btn-spinner hidden" id="aiGenerateSpinner" aria-hidden="true"></span>
+                <svg class="action-btn-svg ai-btn-spark" id="aiGenerateIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+                </svg>
+                <span id="aiGenerateBtnText">Generate</span>
+              </button>
+            </form>
+
+            <div id="aiGeneratorStatus" class="ai-generator-status hidden" role="status" aria-live="polite"></div>
+
+            <div id="aiGeneratedPreview" class="ai-generated-preview hidden">
+              <div class="ai-preview-header">
+                <div class="ai-preview-meta">
+                  <span class="ai-preview-pill">AI Generated</span>
+                  <strong id="aiPreviewTitle" class="ai-preview-title">Custom Passage</strong>
+                  <span id="aiPreviewWordCount" class="ai-preview-words">40 words</span>
+                </div>
+                <div class="ai-preview-actions">
+                  <button type="button" id="aiUsePassageBtn" class="btn btn-primary btn-sm">
+                    <span>Use in Typing Test</span>
+                  </button>
+                  <button type="button" id="aiDismissPreviewBtn" class="btn btn-outline btn-sm" aria-label="Dismiss generated passage">
+                    <span>Dismiss</span>
+                  </button>
+                </div>
+              </div>
+              <p id="aiPreviewText" class="ai-preview-text"></p>
+            </div>
+          </div>
+
           <!-- Live Statistics HUD -->
           <div class="live-hud">
             <!-- Timer Display with radial ring / bar -->
@@ -935,6 +988,47 @@
           <p id="assessmentText" class="assessment-body">
             Exceptional accuracy and finger cadence. You maintain consistent speed with minimal hesitation across complex punctuation patterns.
           </p>
+        </div>
+
+        <!-- AI Typing Coach Panel -->
+        <div class="ai-coach-panel" id="aiCoachPanel">
+          <div class="ai-coach-header">
+            <div class="ai-coach-title-group">
+              <span class="ai-coach-badge">
+                <svg class="action-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+                </svg>
+                <span>AI Typing Coach</span>
+              </span>
+              <span class="ai-coach-subtitle">Identifies your 3 weakest keys from actual mistakes</span>
+            </div>
+
+            <button type="button" id="aiCoachBtn" class="btn btn-primary btn-sm ai-coach-btn">
+              <span class="ai-btn-spinner hidden" id="aiCoachSpinner" aria-hidden="true"></span>
+              <svg class="action-btn-svg" id="aiCoachBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+              </svg>
+              <span id="aiCoachBtnText">Get AI Coach Feedback</span>
+            </button>
+          </div>
+
+          <div id="aiCoachLoading" class="ai-coach-loading hidden" role="status" aria-live="polite">
+            <span class="ai-btn-spinner"></span>
+            <span>Analyzing your keystrokes with Gemini AI...</span>
+          </div>
+
+          <div id="aiCoachError" class="ai-coach-error hidden" role="alert"></div>
+
+          <div id="aiCoachResult" class="ai-coach-result hidden">
+            <div class="weak-keys-section">
+              <div class="weak-keys-label">3 Weakest Keyboard Keys</div>
+              <div id="aiWeakKeysGrid" class="weak-keys-grid"></div>
+            </div>
+            <div class="ai-coach-tip-box">
+              <span class="ai-tip-label">Personalised Improvement Tip</span>
+              <p id="aiCoachTipText" class="ai-tip-text"></p>
+            </div>
+          </div>
         </div>
 
         <!-- Account Sync Status Notice -->

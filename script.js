@@ -243,6 +243,8 @@
     correctChars: 0,
     wrongChars: 0,
     totalStrokes: 0,
+    typedChars: [],
+    mistakeEvents: [],
 
     // Timer State
     status: 'idle', // 'idle' | 'running' | 'finished'
@@ -256,7 +258,13 @@
 
     // Account & Backend Integration State
     currentUser: null,
-    backendConfigured: false
+    backendConfigured: false,
+
+    // AI Features State
+    lastCompletedTest: null,
+    pendingGeneratedPassage: null,
+    isGeneratingPassage: false,
+    isAnalyzingCoach: false
   };
 
   /* ============================================================================
@@ -340,6 +348,21 @@
     newPassageBtn: document.getElementById('newPassageBtn'),
     restartBtn: document.getElementById('restartBtn'),
 
+    // AI Passage Generator
+    aiPassageForm: document.getElementById('aiPassageForm'),
+    aiTopicInput: document.getElementById('aiTopicInput'),
+    aiGenerateBtn: document.getElementById('aiGenerateBtn'),
+    aiGenerateSpinner: document.getElementById('aiGenerateSpinner'),
+    aiGenerateIcon: document.getElementById('aiGenerateIcon'),
+    aiGenerateBtnText: document.getElementById('aiGenerateBtnText'),
+    aiGeneratorStatus: document.getElementById('aiGeneratorStatus'),
+    aiGeneratedPreview: document.getElementById('aiGeneratedPreview'),
+    aiPreviewTitle: document.getElementById('aiPreviewTitle'),
+    aiPreviewWordCount: document.getElementById('aiPreviewWordCount'),
+    aiPreviewText: document.getElementById('aiPreviewText'),
+    aiUsePassageBtn: document.getElementById('aiUsePassageBtn'),
+    aiDismissPreviewBtn: document.getElementById('aiDismissPreviewBtn'),
+
     // Live HUD
     liveTimer: document.getElementById('liveTimer'),
     timerStatBox: document.querySelector('.timer-stat-box'),
@@ -383,7 +406,19 @@
     modalReturnHomeBtn: document.getElementById('modalReturnHomeBtn'),
     resultsSyncNotice: document.getElementById('resultsSyncNotice'),
     resultsSyncText: document.getElementById('resultsSyncText'),
-    confettiCanvas: document.getElementById('confettiCanvas')
+    confettiCanvas: document.getElementById('confettiCanvas'),
+
+    // AI Typing Coach
+    aiCoachPanel: document.getElementById('aiCoachPanel'),
+    aiCoachBtn: document.getElementById('aiCoachBtn'),
+    aiCoachSpinner: document.getElementById('aiCoachSpinner'),
+    aiCoachBtnIcon: document.getElementById('aiCoachBtnIcon'),
+    aiCoachBtnText: document.getElementById('aiCoachBtnText'),
+    aiCoachLoading: document.getElementById('aiCoachLoading'),
+    aiCoachError: document.getElementById('aiCoachError'),
+    aiCoachResult: document.getElementById('aiCoachResult'),
+    aiWeakKeysGrid: document.getElementById('aiWeakKeysGrid'),
+    aiCoachTipText: document.getElementById('aiCoachTipText')
   };
 
   // Map virtual keys by data-code for O(1) lightning lookup
@@ -412,6 +447,10 @@
     }
 
     const passageObj = pool[state.passageIndex];
+    applyPassageObject(passageObj, difficulty);
+  }
+
+  function applyPassageObject(passageObj, difficulty = state.difficulty) {
     state.currentPassageObj = passageObj;
     state.currentPassageText = passageObj.text;
 
@@ -420,11 +459,26 @@
     state.correctChars = 0;
     state.wrongChars = 0;
     state.totalStrokes = 0;
+    state.typedChars = [];
+    state.mistakeEvents = [];
     state.charStatus = new Array(passageObj.text.length).fill('pending');
 
-    // Update Category Hint
-    const capDiff = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
-    DOM.passageCategoryHint.innerHTML = `Difficulty: <strong>${capDiff}</strong> | Topic: ${passageObj.title}`;
+    // Update Category Hint safely
+    DOM.passageCategoryHint.innerHTML = '';
+    if (passageObj.isCustomAI) {
+      const label = document.createTextNode('AI Topic: ');
+      const strong = document.createElement('strong');
+      strong.textContent = passageObj.topic || 'Custom';
+      const titleText = document.createTextNode(` | ${passageObj.title || 'AI Passage'}`);
+      DOM.passageCategoryHint.append(label, strong, titleText);
+    } else {
+      const capDiff = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
+      const label = document.createTextNode('Difficulty: ');
+      const strong = document.createElement('strong');
+      strong.textContent = capDiff;
+      const titleText = document.createTextNode(` | Topic: ${passageObj.title}`);
+      DOM.passageCategoryHint.append(label, strong, titleText);
+    }
 
     // Render characters into container
     renderPassageHTML();
@@ -567,6 +621,8 @@
     state.timeLeft = state.duration;
     state.elapsedSeconds = 0;
     state.startTime = null;
+    state.lastCompletedTest = null;
+    resetAICoachUI();
 
     // Show focus banner again
     DOM.focusBanner.classList.remove('hidden');
@@ -581,6 +637,8 @@
       state.correctChars = 0;
       state.wrongChars = 0;
       state.totalStrokes = 0;
+      state.typedChars = [];
+      state.mistakeEvents = [];
       state.charStatus = new Array(state.currentPassageText.length).fill('pending');
       renderPassageHTML();
       updatePassageProgress();
@@ -739,6 +797,7 @@
     const isCorrect = (typedChar === expectedChar);
 
     state.totalStrokes++;
+    state.typedChars[state.charIndex] = typedChar;
 
     // Keystroke sound feedback
     if (isCorrect) {
@@ -749,6 +808,11 @@
     } else {
       state.wrongChars++;
       state.charStatus[state.charIndex] = 'wrong';
+      state.mistakeEvents.push({
+        position: state.charIndex,
+        expected: expectedChar,
+        typed: typedChar
+      });
       playKeyClickSound('error');
       flashKeyFeedback(code || CHAR_TO_KEY_MAP[typedChar], false);
     }
@@ -788,6 +852,7 @@
     }
 
     state.charStatus[previousIndex] = 'pending';
+    state.typedChars[previousIndex] = '';
 
     // Remove current caret from current index
     const currentSpan = DOM.passageContainer.children[state.charIndex];
@@ -994,6 +1059,18 @@
     DOM.wpmCategoryTag.textContent = evaluation.tierTag;
     DOM.accQualityTag.textContent = evaluation.accTag;
     DOM.assessmentText.textContent = evaluation.assessment;
+
+    // Snapshot completed test telemetry for AI Typing Coach
+    state.lastCompletedTest = {
+      originalPassage: state.currentPassageText,
+      typedText: state.typedChars.slice(0, state.charIndex).join(''),
+      wpm: finalWPM,
+      accuracy: finalAcc,
+      duration: durationUsed,
+      difficulty: state.difficulty,
+      errorAnalysis: buildErrorAnalysis()
+    };
+    resetAICoachUI();
 
     // Show Results Modal
     DOM.resultsModal.classList.remove('hidden');
@@ -1827,13 +1904,340 @@
   }
 
   /* ============================================================================
-     16. Hardware Keyboard Event Registration
+     16. AI Typing Coach & AI Passage Generator
+     ============================================================================ */
+  function formatKeyForAnalysis(char) {
+    if (char === ' ') return 'Space';
+    if (char === '\n') return 'Enter';
+    if (/^[a-zA-Z]$/.test(char)) return char.toUpperCase();
+    return String(char);
+  }
+
+  function buildErrorAnalysis() {
+    const expectedMap = new Map();
+
+    state.mistakeEvents.forEach((evt) => {
+      const keyLabel = formatKeyForAnalysis(evt.expected);
+      const typedLabel = formatKeyForAnalysis(evt.typed);
+      if (!expectedMap.has(keyLabel)) {
+        expectedMap.set(keyLabel, {
+          key: keyLabel,
+          rawChar: evt.expected,
+          count: 0,
+          mistypedMap: new Map()
+        });
+      }
+      const entry = expectedMap.get(keyLabel);
+      entry.count += 1;
+      entry.mistypedMap.set(typedLabel, (entry.mistypedMap.get(typedLabel) || 0) + 1);
+    });
+
+    const mistakesByExpectedKey = Array.from(expectedMap.values())
+      .sort((a, b) => b.count - a.count)
+      .map((entry) => ({
+        key: entry.key,
+        count: entry.count,
+        mistypedAs: Array.from(entry.mistypedMap.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([char, count]) => ({ char, count }))
+      }));
+
+    return {
+      totalMistakes: state.mistakeEvents.length,
+      uncorrectedErrors: state.wrongChars,
+      correctedErrors: Math.max(0, state.mistakeEvents.length - state.wrongChars),
+      charactersAttempted: state.charIndex,
+      passageLength: state.currentPassageText.length,
+      mistakesByExpectedKey,
+      mistakeSamples: state.mistakeEvents.slice(0, 15).map((evt) => ({
+        position: evt.position,
+        expected: formatKeyForAnalysis(evt.expected),
+        typed: formatKeyForAnalysis(evt.typed)
+      }))
+    };
+  }
+
+  function resetAICoachUI() {
+    state.isAnalyzingCoach = false;
+    if (DOM.aiCoachLoading) DOM.aiCoachLoading.classList.add('hidden');
+    if (DOM.aiCoachError) {
+      DOM.aiCoachError.classList.add('hidden');
+      DOM.aiCoachError.textContent = '';
+    }
+    if (DOM.aiCoachResult) DOM.aiCoachResult.classList.add('hidden');
+    if (DOM.aiWeakKeysGrid) DOM.aiWeakKeysGrid.innerHTML = '';
+    if (DOM.aiCoachTipText) DOM.aiCoachTipText.textContent = '';
+    if (DOM.aiCoachSpinner) DOM.aiCoachSpinner.classList.add('hidden');
+    if (DOM.aiCoachBtnIcon) DOM.aiCoachBtnIcon.classList.remove('hidden');
+    if (DOM.aiCoachBtnText) DOM.aiCoachBtnText.textContent = 'Get AI Coach Feedback';
+    if (DOM.aiCoachBtn) {
+      DOM.aiCoachBtn.disabled = !state.lastCompletedTest;
+    }
+  }
+
+  function setAICoachLoading(loading) {
+    state.isAnalyzingCoach = loading;
+    if (DOM.aiCoachBtn) DOM.aiCoachBtn.disabled = loading;
+    if (DOM.aiCoachSpinner) DOM.aiCoachSpinner.classList.toggle('hidden', !loading);
+    if (DOM.aiCoachBtnIcon) DOM.aiCoachBtnIcon.classList.toggle('hidden', loading);
+    if (DOM.aiCoachBtnText) {
+      DOM.aiCoachBtnText.textContent = loading ? 'Analyzing...' : 'Get AI Coach Feedback';
+    }
+    if (DOM.aiCoachLoading) DOM.aiCoachLoading.classList.toggle('hidden', !loading);
+  }
+
+  function showAICoachError(message) {
+    if (DOM.aiCoachError) {
+      DOM.aiCoachError.textContent = message;
+      DOM.aiCoachError.classList.remove('hidden');
+    }
+    if (DOM.aiCoachBtnText) {
+      DOM.aiCoachBtnText.textContent = 'Retry AI Coach';
+    }
+  }
+
+  function renderAICoachFeedback(data) {
+    if (!DOM.aiWeakKeysGrid || !DOM.aiCoachTipText || !DOM.aiCoachResult) return;
+
+    DOM.aiWeakKeysGrid.innerHTML = '';
+    data.weakestKeys.slice(0, 3).forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'weak-key-card';
+
+      const keycap = document.createElement('span');
+      keycap.className = 'weak-keycap';
+      keycap.textContent = String(item.key || '?');
+
+      const meta = document.createElement('div');
+      meta.className = 'weak-key-meta';
+
+      const errCount = Math.max(0, Number(item.errors) || 0);
+      const errBadge = document.createElement('span');
+      errBadge.className = errCount > 0 ? 'weak-key-errors' : 'weak-key-errors is-clean';
+      errBadge.textContent = errCount === 1 ? '1 mistake' : `${errCount} mistakes`;
+
+      const detail = document.createElement('span');
+      detail.className = 'weak-key-detail';
+      detail.textContent = String(item.detail || 'Focus on finger placement');
+
+      meta.append(errBadge, detail);
+      card.append(keycap, meta);
+      DOM.aiWeakKeysGrid.appendChild(card);
+    });
+
+    DOM.aiCoachTipText.textContent = data.tip.trim();
+    DOM.aiCoachResult.classList.remove('hidden');
+    if (DOM.aiCoachBtnText) {
+      DOM.aiCoachBtnText.textContent = 'Refresh AI Feedback';
+    }
+  }
+
+  async function handleAICoachRequest() {
+    if (state.isAnalyzingCoach || !state.lastCompletedTest) return;
+
+    if (DOM.aiCoachError) {
+      DOM.aiCoachError.classList.add('hidden');
+      DOM.aiCoachError.textContent = '';
+    }
+    if (DOM.aiCoachResult) DOM.aiCoachResult.classList.add('hidden');
+
+    const attempted = Number(
+      state.lastCompletedTest.errorAnalysis &&
+      state.lastCompletedTest.errorAnalysis.charactersAttempted
+    ) || 0;
+
+    if (attempted <= 0) {
+      showAICoachError('Type at least a few characters in a test to get personalised AI Coach feedback.');
+      return;
+    }
+
+    setAICoachLoading(true);
+    try {
+      const response = await fetch('/api/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.lastCompletedTest)
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const msg = (data && data.error) || 'AI Coach is temporarily unavailable. Your typing results are safe above.';
+        showAICoachError(msg);
+        return;
+      }
+
+      const validKeys = data && Array.isArray(data.weakestKeys) && data.weakestKeys.length > 0;
+      const validTip = data && typeof data.tip === 'string' && data.tip.trim().length > 0;
+      if (!validKeys || !validTip) {
+        showAICoachError('Received an unexpected response from AI Coach. Please try again.');
+        return;
+      }
+
+      renderAICoachFeedback(data);
+    } catch (err) {
+      showAICoachError('Could not reach the AI Coach service. Please check your connection and try again.');
+    } finally {
+      setAICoachLoading(false);
+    }
+  }
+
+  function showAIGeneratorStatus(message, type = 'info') {
+    if (!DOM.aiGeneratorStatus) return;
+    DOM.aiGeneratorStatus.textContent = message;
+    DOM.aiGeneratorStatus.className = `ai-generator-status status-${type}`;
+  }
+
+  function clearAIGeneratorStatus() {
+    if (!DOM.aiGeneratorStatus) return;
+    DOM.aiGeneratorStatus.textContent = '';
+    DOM.aiGeneratorStatus.className = 'ai-generator-status hidden';
+  }
+
+  function setAIGenerateLoading(loading) {
+    state.isGeneratingPassage = loading;
+    if (DOM.aiGenerateBtn) DOM.aiGenerateBtn.disabled = loading;
+    if (DOM.aiTopicInput) DOM.aiTopicInput.disabled = loading;
+    if (DOM.aiGenerateSpinner) DOM.aiGenerateSpinner.classList.toggle('hidden', !loading);
+    if (DOM.aiGenerateIcon) DOM.aiGenerateIcon.classList.toggle('hidden', loading);
+    if (DOM.aiGenerateBtnText) {
+      DOM.aiGenerateBtnText.textContent = loading ? 'Generating...' : 'Generate';
+    }
+  }
+
+  function renderGeneratedPassagePreview(passageObj) {
+    if (!DOM.aiGeneratedPreview || !DOM.aiPreviewTitle || !DOM.aiPreviewWordCount || !DOM.aiPreviewText) {
+      return;
+    }
+    DOM.aiPreviewTitle.textContent = passageObj.title;
+    DOM.aiPreviewWordCount.textContent = `${passageObj.wordCount} words`;
+    DOM.aiPreviewText.textContent = passageObj.text;
+    DOM.aiGeneratedPreview.classList.remove('hidden');
+  }
+
+  function hideGeneratedPassagePreview() {
+    state.pendingGeneratedPassage = null;
+    if (DOM.aiGeneratedPreview) DOM.aiGeneratedPreview.classList.add('hidden');
+  }
+
+  function loadCustomPassageIntoTest(passageObj) {
+    if (!passageObj || !passageObj.text) return;
+    stopTestTimer();
+    lastKeydownHandled = null;
+    state.status = 'idle';
+    state.timeLeft = state.duration;
+    state.elapsedSeconds = 0;
+    state.startTime = null;
+    state.lastCompletedTest = null;
+    resetAICoachUI();
+
+    DOM.focusBanner.classList.remove('hidden');
+    DOM.focusBanner.style.opacity = '1';
+    DOM.focusBanner.style.transform = 'translateY(0)';
+    DOM.hiddenInput.value = '';
+
+    applyPassageObject(passageObj, state.difficulty);
+    hideGeneratedPassagePreview();
+    showAIGeneratorStatus(`Loaded "${passageObj.title}" into the typing test — start typing when ready!`, 'success');
+    focusInput();
+  }
+
+  async function handleGeneratePassageSubmit(event) {
+    event.preventDefault();
+    if (state.isGeneratingPassage) return;
+
+    const topic = DOM.aiTopicInput ? DOM.aiTopicInput.value.trim() : '';
+    if (!topic) {
+      showAIGeneratorStatus('Please enter a topic first (for example: Avengers, Space, Technology, or Cricket).', 'error');
+      if (DOM.aiTopicInput) DOM.aiTopicInput.focus();
+      return;
+    }
+
+    clearAIGeneratorStatus();
+    hideGeneratedPassagePreview();
+    setAIGenerateLoading(true);
+    showAIGeneratorStatus(`Generating a custom passage about "${topic}"...`, 'info');
+
+    try {
+      const response = await fetch('/api/generate-passage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic,
+          difficulty: state.difficulty
+        })
+      });
+
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const msg = (data && data.error) || 'Could not generate a passage right now. You can keep using built-in passages.';
+        showAIGeneratorStatus(msg, 'error');
+        return;
+      }
+
+      if (!data || typeof data.text !== 'string' || data.text.trim().length < 20) {
+        showAIGeneratorStatus('AI returned an invalid passage. Please try another topic or retry.', 'error');
+        return;
+      }
+
+      const wordCount = Number(data.wordCount) || data.text.trim().split(/\s+/).length;
+      const passageObj = {
+        title: String(data.title || `${topic} Practice`).trim(),
+        topic: String(data.topic || topic).trim(),
+        category: 'AI Generated',
+        text: data.text.trim(),
+        wordCount,
+        isCustomAI: true
+      };
+
+      state.pendingGeneratedPassage = passageObj;
+      clearAIGeneratorStatus();
+      renderGeneratedPassagePreview(passageObj);
+    } catch (err) {
+      showAIGeneratorStatus('Network error while generating passage. Your standard typing test remains ready below.', 'error');
+    } finally {
+      setAIGenerateLoading(false);
+    }
+  }
+
+  function registerAIEventListeners() {
+    if (DOM.aiPassageForm) {
+      DOM.aiPassageForm.addEventListener('submit', handleGeneratePassageSubmit);
+    }
+    if (DOM.aiTopicInput) {
+      DOM.aiTopicInput.addEventListener('input', () => {
+        if (DOM.aiGeneratorStatus && DOM.aiGeneratorStatus.classList.contains('status-error')) {
+          clearAIGeneratorStatus();
+        }
+      });
+    }
+    if (DOM.aiUsePassageBtn) {
+      DOM.aiUsePassageBtn.addEventListener('click', () => {
+        if (state.pendingGeneratedPassage) {
+          loadCustomPassageIntoTest(state.pendingGeneratedPassage);
+        }
+      });
+    }
+    if (DOM.aiDismissPreviewBtn) {
+      DOM.aiDismissPreviewBtn.addEventListener('click', () => {
+        hideGeneratedPassagePreview();
+        clearAIGeneratorStatus();
+      });
+    }
+    if (DOM.aiCoachBtn) {
+      DOM.aiCoachBtn.addEventListener('click', handleAICoachRequest);
+    }
+  }
+
+  /* ============================================================================
+     17. Hardware Keyboard Event Registration
      ============================================================================ */
   window.addEventListener('keydown', handlePhysicalKeyDown);
   window.addEventListener('keyup', handlePhysicalKeyUp);
 
   /* ============================================================================
-     17. Initialization
+     18. Initialization
      ============================================================================ */
   function initializeApp() {
     // Restore theme from localStorage if saved
@@ -1846,6 +2250,9 @@
 
     // Initial passage loading
     loadPassage('easy', false);
+
+    // Wire AI Coach & AI Passage Generator
+    registerAIEventListeners();
 
     // Wire Account, My History & Leaderboard UI
     registerAccountEventListeners();
