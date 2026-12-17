@@ -21,10 +21,12 @@
 (function (global) {
   'use strict';
 
-  const SUPABASE_CONFIG = {
-    url: '',     // e.g. 'https://your-project-ref.supabase.co'
-    anonKey: ''  // e.g. 'your-public-anon-key'
-  };
+  
+const SUPABASE_CONFIG = {
+  url: 'https://jiexrjjjpgnjccrtckmb.supabase.co',
+  anonKey: 'sb_publishable_Ebko58eV26ZHq4eHaAzVsQ_b0SHVaMc'
+};
+
 
   let supabaseClient = null;
 
